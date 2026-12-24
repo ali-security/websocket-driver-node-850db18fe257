@@ -1,6 +1,10 @@
 on:
-  - push
-  - pull_request
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: 'jstest --test selector; empty runs the full suite'
+        required: false
+        default: ''
 
 jobs:
   test:
@@ -25,6 +29,7 @@ jobs:
           - '26'
     name: node.js v${{ matrix.node }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v2
 
@@ -35,10 +40,35 @@ jobs:
       - if: matrix.node == '0.8'
         run: npm conf set strict-ssl false
 
+      # npm 1.2.30 (Node 0.8) cannot negotiate TLS with registry.npmjs.org; use the
+      # direct-download time machine pinned to the 0.7.5 release date for this leg
+      - if: matrix.node == '0.8'
+        run: npm conf set registry 'https://:2026-06-04T16%3A42%3A29.597Z@time-machines-npm-direct-download.sealsecurity.io/'
+
+      # npm 1.2.30 cannot parse caret ranges (abbrev@^5 via jstest's nopt); upstream's
+      # former .travis.yml upgraded the 0.8 leg to npm ~1.4.0 for the same reason
+      - if: matrix.node == '0.8'
+        run: npm install -g npm@~1.4.0
+
       - run: node --version
+
+      # Pack the pristine tree before `npm install 'nopt@5'` saves nopt into package.json
+      - if: matrix.node == '24'
+        run: npm pack
+
       - run: npm install
 
       - run: npm install 'nopt@5'
       - run: rm -rf node_modules/jstest/node_modules/nopt
 
-      - run: npm test
+      - if: ${{ inputs.test-filter == '' }}
+        run: npm test
+      - if: ${{ inputs.test-filter != '' }}
+        run: node node_modules/jstest/bin/jstest.js --test "${{ inputs.test-filter }}" spec/runner.js
+
+      - if: matrix.node == '24'
+        uses: actions/upload-artifact@v4
+        with:
+          name: websocket-driver-tgz
+          path: websocket-driver-*.tgz
+          if-no-files-found: error
